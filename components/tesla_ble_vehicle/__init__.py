@@ -4,6 +4,7 @@ from esphome.components import ble_client, binary_sensor, button, switch, number
 from esphome.const import (
     CONF_ACCURACY_DECIMALS,
     CONF_DEVICE_CLASS,
+    CONF_DEVICE_ID,
     CONF_DISABLED_BY_DEFAULT,
     CONF_ENTITY_CATEGORY,
     CONF_FORCE_UPDATE,
@@ -20,6 +21,8 @@ from esphome import automation
 
 CODEOWNERS = ["@yoziru"]
 DEPENDENCIES = ["ble_client"]
+# Several vehicles can share one ESP32 (one ble_client each).
+MULTI_CONF = True
 AUTO_LOAD = ["binary_sensor", "button", "switch", "number", "sensor", "text_sensor", "lock", "cover", "climate"]
 
 tesla_ble_vehicle_ns = cg.esphome_ns.namespace("tesla_ble_vehicle")
@@ -73,6 +76,8 @@ CONF_VIN = "vin"
 CONF_CHARGING_AMPS_MAX = "charging_amps_max"
 DEFAULT_CHARGING_AMPS_MAX = 32
 CONF_ROLE = "role"
+CONF_STORAGE_NAMESPACE = "storage_namespace"
+CONF_ID_PREFIX = "id_prefix"
 
 # Polling configuration constants
 CONF_VCSEC_POLL_INTERVAL = "vcsec_poll_interval"
@@ -246,6 +251,15 @@ CONFIG_SCHEMA = (
             cv.Required(CONF_VIN): cv.string,
             cv.Optional(CONF_CHARGING_AMPS_MAX, default=DEFAULT_CHARGING_AMPS_MAX): cv.int_range(min=1, max=48),
             cv.Optional(CONF_ROLE, default="DRIVER"): cv.enum(TESLA_ROLES, upper=True),
+            # Multi-vehicle support. Each vehicle on the same board needs its own
+            # NVS namespace (private key + session tokens) and ID prefix. The
+            # defaults match single-vehicle builds, so an existing pairing survives.
+            cv.Optional(CONF_STORAGE_NAMESPACE, default="storage"): cv.All(
+                cv.string_strict, cv.Length(min=1, max=15)
+            ),
+            cv.Optional(CONF_ID_PREFIX, default="tesla"): cv.validate_id_name,
+            # Put this vehicle's entities on an ESPHome sub-device (see `devices:`)
+            cv.Optional(CONF_DEVICE_ID): cv.sub_device_id,
             # Polling intervals (in seconds)
             cv.Optional(CONF_VCSEC_POLL_INTERVAL, default=10): cv.int_range(min=5, max=300),
             cv.Optional(CONF_INFOTAINMENT_POLL_INTERVAL_AWAKE, default=30): cv.int_range(min=10, max=600), 
@@ -269,13 +283,26 @@ def get_device_class_const(component_module, device_class_str):
     return getattr(component_module, f"DEVICE_CLASS_{device_class_str.upper()}", None)
 
 
-async def create_binary_sensor(var, definition):
-    """Create a binary sensor and register with TeslaBLEVehicle using generic setter."""
+def entity_config(vehicle_config, entity_id, name, disabled_by_default=False):
+    """Base entity config: prefixed ID, optionally attached to the vehicle's sub-device."""
     config = {
-        CONF_ID: cv.declare_id(binary_sensor.BinarySensor)(f"tesla_{definition['id']}_sensor"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
+        CONF_ID: entity_id,
+        CONF_NAME: name,
+        CONF_DISABLED_BY_DEFAULT: disabled_by_default,
     }
+    if CONF_DEVICE_ID in vehicle_config:
+        config[CONF_DEVICE_ID] = vehicle_config[CONF_DEVICE_ID]
+    return config
+
+
+async def create_binary_sensor(var, definition, vehicle_config):
+    """Create a binary sensor and register with TeslaBLEVehicle using generic setter."""
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(binary_sensor.BinarySensor)(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_sensor"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     if "device_class" in definition:
@@ -289,14 +316,15 @@ async def create_binary_sensor(var, definition):
     return sens
 
 
-async def create_sensor(var, definition):
+async def create_sensor(var, definition, vehicle_config):
     """Create a sensor and register with TeslaBLEVehicle using generic setter."""
-    config = {
-        CONF_ID: cv.declare_id(sensor.Sensor)(f"tesla_{definition['id']}_sensor"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-        CONF_FORCE_UPDATE: False,
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(sensor.Sensor)(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_sensor"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
+    config[CONF_FORCE_UPDATE] = False
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     if "unit" in definition:
@@ -317,14 +345,15 @@ async def create_sensor(var, definition):
     return sens
 
 
-async def create_text_sensor(var, definition):
+async def create_text_sensor(var, definition, vehicle_config):
     """Create a text sensor and register with TeslaBLEVehicle using generic setter."""
-    config = {
-        CONF_ID: cv.declare_id(text_sensor.TextSensor)(f"tesla_{definition['id']}_sensor"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-        CONF_FORCE_UPDATE: False,
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(text_sensor.TextSensor)(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_sensor"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
+    config[CONF_FORCE_UPDATE] = False
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     if "entity_category" in definition:
@@ -339,13 +368,14 @@ async def create_text_sensor(var, definition):
     return sens
 
 
-async def create_button(var, definition):
+async def create_button(var, definition, vehicle_config):
     """Create a button and register with TeslaBLEVehicle."""
-    config = {
-        CONF_ID: cv.declare_id(definition["class"])(f"tesla_{definition['id']}_button"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(definition["class"])(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_button"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     if "entity_category" in definition:
@@ -359,14 +389,15 @@ async def create_button(var, definition):
     return btn
 
 
-async def create_switch(var, definition):
+async def create_switch(var, definition, vehicle_config):
     """Create a switch and register with TeslaBLEVehicle."""
-    config = {
-        CONF_ID: cv.declare_id(definition["class"])(f"tesla_{definition['id']}_switch"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-        CONF_RESTORE_MODE: switch.RESTORE_MODES['RESTORE_DEFAULT_OFF'],
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(definition["class"])(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_switch"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
+    config[CONF_RESTORE_MODE] = switch.RESTORE_MODES['RESTORE_DEFAULT_OFF']
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     
@@ -377,19 +408,20 @@ async def create_switch(var, definition):
     return sw
 
 
-async def create_number(var, definition, config):
+async def create_number(var, definition, vehicle_config):
     """Create a number and register with TeslaBLEVehicle."""
     # Handle dynamic max value from config
     max_val = definition["max"]
     if max_val == "config":
-        max_val = config.get(CONF_CHARGING_AMPS_MAX, DEFAULT_CHARGING_AMPS_MAX)
+        max_val = vehicle_config.get(CONF_CHARGING_AMPS_MAX, DEFAULT_CHARGING_AMPS_MAX)
     
-    num_config = {
-        CONF_ID: cv.declare_id(definition["class"])(f"tesla_{definition['id']}_number"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-        CONF_MODE: number.NUMBER_MODES['AUTO'],
-    }
+    num_config = entity_config(
+        vehicle_config,
+        cv.declare_id(definition["class"])(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_number"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
+    num_config[CONF_MODE] = number.NUMBER_MODES['AUTO']
     if "icon" in definition:
         num_config[CONF_ICON] = definition["icon"]
     if "unit" in definition:
@@ -407,13 +439,14 @@ async def create_number(var, definition, config):
     return num
 
 
-async def create_lock(var, definition):
+async def create_lock(var, definition, vehicle_config):
     """Create a lock and register with TeslaBLEVehicle."""
-    config = {
-        CONF_ID: cv.declare_id(definition["class"])(f"tesla_{definition['id']}_lock"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(definition["class"])(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_lock"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     
@@ -425,13 +458,14 @@ async def create_lock(var, definition):
     return lck
 
 
-async def create_cover(var, definition):
+async def create_cover(var, definition, vehicle_config):
     """Create a cover and register with TeslaBLEVehicle."""
-    config = {
-        CONF_ID: cv.declare_id(definition["class"])(f"tesla_{definition['id']}_cover"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: definition.get("disabled_by_default", False),
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(definition["class"])(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_cover"),
+        definition["name"],
+        definition.get("disabled_by_default", False),
+    )
     if "icon" in definition:
         config[CONF_ICON] = definition["icon"]
     if "device_class" in definition:
@@ -445,18 +479,19 @@ async def create_cover(var, definition):
     return cvr
 
 
-async def create_climate_entity(var, definition):
+async def create_climate_entity(var, definition, vehicle_config):
     """Create a climate entity and register with TeslaBLEVehicle."""
     from esphome.components.climate import CONF_VISUAL
     
-    config = {
-        CONF_ID: cv.declare_id(definition["class"])(f"tesla_{definition['id']}_climate"),
-        CONF_NAME: definition["name"],
-        CONF_DISABLED_BY_DEFAULT: False,
-        # Visual settings for the climate entity UI
-        CONF_VISUAL: {},
-        CONF_ACCURACY_DECIMALS: 1,
-    }
+    config = entity_config(
+        vehicle_config,
+        cv.declare_id(definition["class"])(f"{vehicle_config[CONF_ID_PREFIX]}_{definition['id']}_climate"),
+        definition["name"],
+        False,
+    )
+    # Visual settings for the climate entity UI
+    config[CONF_VISUAL] = {}
+    config[CONF_ACCURACY_DECIMALS] = 1
     
     clm = cg.new_Pvariable(config[CONF_ID])
     await climate.register_climate(clm, config)
@@ -476,6 +511,7 @@ async def to_code(config):
     await ble_client.register_ble_node(var, config)
 
     cg.add(var.set_vin(config[CONF_VIN]))
+    cg.add(var.set_storage_namespace(config[CONF_STORAGE_NAMESPACE]))
     
     role = config[CONF_ROLE]
     charging_amps_max = config[CONF_CHARGING_AMPS_MAX]
@@ -506,20 +542,20 @@ async def to_code(config):
     
     # Create all sensors using data-driven approach with generic setters
     for definition in BINARY_SENSORS:
-        await create_binary_sensor(var, definition)
+        await create_binary_sensor(var, definition, config)
     
     for definition in SENSORS:
-        await create_sensor(var, definition)
+        await create_sensor(var, definition, config)
     
     for definition in TEXT_SENSORS:
-        await create_text_sensor(var, definition)
+        await create_text_sensor(var, definition, config)
     
     for definition in BUTTONS:
-        await create_button(var, definition)
+        await create_button(var, definition, config)
     
     # Switches - data-driven approach
     for definition in SWITCHES:
-        await create_switch(var, definition)
+        await create_switch(var, definition, config)
 
     # Numbers - data-driven approach
     for definition in NUMBERS:
@@ -527,14 +563,14 @@ async def to_code(config):
 
     # Locks - combined entities for doors and charge port
     for definition in LOCKS:
-        await create_lock(var, definition)
+        await create_lock(var, definition, config)
 
     # Covers - combined entities for trunk, frunk, windows
     for definition in COVERS:
-        await create_cover(var, definition)
+        await create_cover(var, definition, config)
 
     # Climate - HVAC control
-    await create_climate_entity(var, CLIMATE)
+    await create_climate_entity(var, CLIMATE, config)
 
 
 # =============================================================================

@@ -166,6 +166,40 @@ tesla_ble_vehicle:
 
 The system only polls infotainment data during an 11-minute wake window, then lets the car sleep. Active charging and sentry mode keep it awake for continuous updates. A car that is merely left unlocked, or that reports user presence because a phone is in range, is treated as idle — the integration backs off and lets it sleep regardless. VCSEC status polling is low-power and does not affect vehicle sleep.
 
+### Multiple vehicles on one board
+
+One ESP32 can serve several cars that park within BLE range of it. Give each car its own `ble_client` and `tesla_ble_vehicle`, and set these options on every car after the first:
+
+- `storage_namespace`: the NVS namespace (1–15 chars) that holds this car's private key and session tokens. Leave the first car on the default `storage` so an existing pairing survives the upgrade.
+- `id_prefix`: the prefix for the generated entity IDs (default `tesla`). Each car needs a different one.
+- `device_id`: puts the car's entities on an ESPHome sub-device, so each car shows up as its own device in Home Assistant and entity names don't collide.
+
+```yaml
+esphome:
+  devices:
+    - id: car2_device
+      name: Car 2
+
+ble_client:
+  - mac_address: $car1_mac
+    id: car1_ble
+  - mac_address: $car2_mac
+    id: car2_ble
+
+tesla_ble_vehicle:
+  - ble_client_id: car1_ble
+    id: car1
+    vin: $car1_vin
+  - ble_client_id: car2_ble
+    id: car2
+    vin: $car2_vin
+    storage_namespace: tesla_car2
+    id_prefix: car2
+    device_id: car2_device
+```
+
+Pair each car separately with its own "Pair BLE Key" button. A classic ESP32 has no PSRAM, so keep an eye on free heap if you add a third car.
+
 ## Usage
 
 ### Finding the BLE MAC

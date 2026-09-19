@@ -72,6 +72,7 @@ public:
     // Configuration setters
     // ==========================================================================
     void set_vin(const char *vin);
+    void set_storage_namespace(const std::string &ns) { storage_namespace_ = ns; }
     void set_role(const std::string &role);
     void set_charging_amps_max(int amps_max);
     
@@ -186,6 +187,7 @@ private:
 
     // Configuration
     std::string vin_;
+    std::string storage_namespace_{"storage"};
     std::string role_;
     
     // Polling intervals

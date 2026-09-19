@@ -67,7 +67,7 @@ void TeslaBLEVehicle::initialize_managers() {
   ESP_LOGD(TAG, "Initializing components...");
 
   ble_adapter_ = std::make_shared<BleAdapterImpl>(this);
-  storage_adapter_ = std::make_shared<StorageAdapterImpl>();
+  storage_adapter_ = std::make_shared<StorageAdapterImpl>(storage_namespace_);
 
   if (!storage_adapter_->initialize()) {
     ESP_LOGE(TAG, "Failed to initialize storage adapter");
@@ -244,6 +244,7 @@ void TeslaBLEVehicle::dump_config() {
   ESP_LOGCONFIG(TAG, "Tesla BLE Vehicle:");
   ESP_LOGCONFIG(TAG, "  VIN: %s", vin_.empty() ? "Not set" : vin_.c_str());
   ESP_LOGCONFIG(TAG, "  Role: %s", role_.c_str());
+  ESP_LOGCONFIG(TAG, "  Key storage (NVS namespace): %s", storage_namespace_.c_str());
   ESP_LOGCONFIG(TAG, "  Max Charging Amps: %d",
                 state_manager_ ? state_manager_->get_charging_amps_max()
                                : DEFAULT_CHARGING_AMPS_MAX);

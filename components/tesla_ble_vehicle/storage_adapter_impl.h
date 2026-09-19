@@ -11,7 +11,7 @@ namespace tesla_ble_vehicle {
 
 class StorageAdapterImpl : public ::TeslaBLE::StorageAdapter {
 public:
-    StorageAdapterImpl();
+    explicit StorageAdapterImpl(std::string nvs_namespace = "storage");
     ~StorageAdapterImpl();
     
     bool load(const std::string& key, std::vector<uint8_t>& buffer) override;
@@ -22,6 +22,7 @@ public:
     bool initialize();
 
 private:
+    std::string nvs_namespace_;  // one per vehicle so keys/sessions don't collide
     nvs_handle_t storage_handle_;
     bool initialized_;
     

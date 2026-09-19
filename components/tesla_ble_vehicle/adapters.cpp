@@ -95,7 +95,8 @@ void BleAdapterImpl::clear_queues() {
 
 // --- StorageAdapterImpl ---
 
-StorageAdapterImpl::StorageAdapterImpl() : storage_handle_(0), initialized_(false) {}
+StorageAdapterImpl::StorageAdapterImpl(std::string nvs_namespace)
+    : nvs_namespace_(std::move(nvs_namespace)), storage_handle_(0), initialized_(false) {}
 
 StorageAdapterImpl::~StorageAdapterImpl() {
     if (storage_handle_ != 0) {
@@ -130,7 +131,7 @@ bool StorageAdapterImpl::initialize() {
         return false;
     }
     
-    err = nvs_open("storage", NVS_READWRITE, &storage_handle_);
+    err = nvs_open(nvs_namespace_.c_str(), NVS_READWRITE, &storage_handle_);
     if (err != ESP_OK) return false;
     
     initialized_ = true;
