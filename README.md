@@ -200,6 +200,8 @@ tesla_ble_vehicle:
 
 Pair each car separately with its own "Pair BLE Key" button. A classic ESP32 has no PSRAM, so keep an eye on free heap if you add a third car.
 
+The cars share one 2.4 GHz radio, so the component serialises their traffic: only one car has a request/response exchange on the air at a time, and a car that is waiting gets the next turn. It also helps to give each car a different poll rhythm (e.g. `vcsec_poll_interval: 13`, `infotainment_poll_interval_active: 17`, `infotainment_poll_interval_awake: 37` on the second car), so the cars' polls don't line up every cycle. With both measures, two cars on a classic ESP32 polled with no failures in testing.
+
 ## Usage
 
 ### Finding the BLE MAC
