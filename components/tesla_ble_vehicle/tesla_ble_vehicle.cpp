@@ -1029,6 +1029,8 @@ void TeslaBLEVehicle::gattc_event_handler(esp_gattc_cb_event_t event,
     std::vector<unsigned char> data(
         param->notify.value, param->notify.value + param->notify.value_len);
 
+    if (ble_adapter_)
+      ble_adapter_->on_rx();
     if (vehicle_)
       vehicle_->on_rx_data(data);
     break;

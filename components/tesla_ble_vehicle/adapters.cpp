@@ -40,8 +40,18 @@ bool BleAdapterImpl::write(const std::vector<uint8_t>& data) {
     return true;
 }
 
+RadioArbiter &BleAdapterImpl::radio_arbiter() {
+    // Deliberately shared by every vehicle on this board
+    static RadioArbiter arbiter;
+    return arbiter;
+}
+
 void BleAdapterImpl::process_write_queue() {
-    if (write_queue_.empty()) return;
+    if (write_queue_.empty()) {
+        // Whole message sent: hold the radio only until the response arrives
+        radio_arbiter().on_tx_done(this, millis());
+        return;
+    }
     if (!parent_->is_connected()) return;
     if (congested_) return;
 
@@ -82,6 +92,9 @@ void BleAdapterImpl::process_write_queue() {
         return;
     }
 
+    // Another vehicle's exchange is on the air: keep this chunk queued
+    if (!radio_arbiter().try_acquire(this, millis())) return;
+
     esp_err_t err = esp_ble_gattc_write_char(
         gattc_if, conn_id, handle,
         chunk.data.size(), chunk.data.data(),
@@ -105,6 +118,8 @@ void BleAdapterImpl::on_write_complete(esp_gatt_status_t status) {
     if (status == ESP_GATT_OK) {
         write_retry_policy_.on_success(millis());
         if (!write_queue_.empty()) write_queue_.pop();
+        radio_arbiter().on_tx(this, millis());
+        if (write_queue_.empty()) radio_arbiter().on_tx_done(this, millis());
         return;
     }
 
@@ -120,6 +135,11 @@ void BleAdapterImpl::clear_queues() {
     write_retry_policy_.reset();
     in_flight_ = false;
     congested_ = false;
+    radio_arbiter().release(this);
+}
+
+void BleAdapterImpl::on_rx() {
+    radio_arbiter().on_rx(this, millis());
 }
 
 // --- StorageAdapterImpl ---

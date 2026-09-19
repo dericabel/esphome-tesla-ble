@@ -1,6 +1,7 @@
 #pragma once
 
 #include "adapters.h"
+#include "radio_arbiter.h"
 #include "write_retry_policy.h"
 #include <esphome/components/ble_client/ble_client.h>
 #include <esphome/core/log.h>
@@ -43,6 +44,13 @@ public:
     // only pop it once the stack reports it sent.
     void on_write_complete(esp_gatt_status_t status);
     void set_congested(bool congested) { congested_ = congested; }
+
+    // A notification (response chunk) arrived for this vehicle
+    void on_rx();
+
+    // Shared by every vehicle on this board: only one may have a
+    // request/response exchange in flight at a time (see radio_arbiter.h)
+    static RadioArbiter &radio_arbiter();
 
 private:
     TeslaBLEVehicle* parent_;
