@@ -36,11 +36,25 @@ public:
     // Clear queues (on disconnect)
     void clear_queues();
 
+    // Flow control, fed from the GATTC event handler. With several vehicles on
+    // one board the links share the controller's buffers; unpaced writes get
+    // "ATT fixed channel already congested, drop PDU" and a dropped chunk
+    // corrupts the whole message. So keep one chunk in flight per connection and
+    // only pop it once the stack reports it sent.
+    void on_write_complete(esp_gatt_status_t status);
+    void set_congested(bool congested) { congested_ = congested; }
+
 private:
     TeslaBLEVehicle* parent_;
     std::queue<BLETXChunk> write_queue_;
     WriteRetryPolicy write_retry_policy_;
-    
+    bool in_flight_{false};
+    uint32_t in_flight_since_ms_{0};
+    bool congested_{false};
+
+    // No WRITE_CHAR_EVT for this long: assume the chunk was lost and resend it
+    static const uint32_t IN_FLIGHT_TIMEOUT_MS = 1000;
+
     static const size_t BLOCK_LENGTH = 18; // Safe BLE MTU chunk size
 };
 

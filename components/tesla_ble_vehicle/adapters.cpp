@@ -43,6 +43,16 @@ bool BleAdapterImpl::write(const std::vector<uint8_t>& data) {
 void BleAdapterImpl::process_write_queue() {
     if (write_queue_.empty()) return;
     if (!parent_->is_connected()) return;
+    if (congested_) return;
+
+    if (in_flight_) {
+        if (millis() - in_flight_since_ms_ < IN_FLIGHT_TIMEOUT_MS) return;
+        // Never heard back about the head chunk; retry it (with backoff)
+        ESP_LOGW(ADAPTER_TAG, "BLE write not confirmed after %u ms, resending",
+                 (unsigned) IN_FLIGHT_TIMEOUT_MS);
+        in_flight_ = false;
+        write_retry_policy_.on_failure(millis());
+    }
 
     // Back off a failing chunk instead of retrying every loop() iteration,
     // and drop it after repeated failures so it cannot block newer traffic.
@@ -79,18 +89,37 @@ void BleAdapterImpl::process_write_queue() {
     );
 
     if (err == ESP_OK) {
-        write_retry_policy_.on_success(millis());
-        write_queue_.pop();
+        // Keep the chunk queued until WRITE_CHAR_EVT confirms it went out
+        in_flight_ = true;
+        in_flight_since_ms_ = millis();
     } else {
         write_retry_policy_.on_failure(millis());
         ESP_LOGW(ADAPTER_TAG, "BLE write failed: %s", esp_err_to_name(err));
     }
 }
 
+void BleAdapterImpl::on_write_complete(esp_gatt_status_t status) {
+    if (!in_flight_) return;
+    in_flight_ = false;
+
+    if (status == ESP_GATT_OK) {
+        write_retry_policy_.on_success(millis());
+        if (!write_queue_.empty()) write_queue_.pop();
+        return;
+    }
+
+    // Congested / internal error: the PDU was dropped before it was sent, so
+    // resend the same chunk after the retry backoff rather than losing it.
+    write_retry_policy_.on_failure(millis());
+    ESP_LOGD(ADAPTER_TAG, "BLE write status %d, will resend chunk", (int) status);
+}
+
 void BleAdapterImpl::clear_queues() {
     std::queue<BLETXChunk> empty;
     write_queue_.swap(empty);
     write_retry_policy_.reset();
+    in_flight_ = false;
+    congested_ = false;
 }
 
 // --- StorageAdapterImpl ---

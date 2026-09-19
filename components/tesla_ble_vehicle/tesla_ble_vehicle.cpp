@@ -1035,9 +1035,21 @@ void TeslaBLEVehicle::gattc_event_handler(esp_gattc_cb_event_t event,
   }
 
   case ESP_GATTC_WRITE_CHAR_EVT:
+    if (param->write.conn_id != this->parent()->get_conn_id())
+      break;
     if (param->write.status != ESP_GATT_OK) {
-      ESP_LOGW(TAG, "BLE write failed: %d", param->write.status);
+      ESP_LOGD(TAG, "BLE write failed: %d", param->write.status);
     }
+    if (ble_adapter_)
+      ble_adapter_->on_write_complete(param->write.status);
+    break;
+
+  case ESP_GATTC_CONGEST_EVT:
+    if (param->congest.conn_id != this->parent()->get_conn_id())
+      break;
+    ESP_LOGD(TAG, "BLE link %s", param->congest.congested ? "congested" : "uncongested");
+    if (ble_adapter_)
+      ble_adapter_->set_congested(param->congest.congested);
     break;
 
   default:
