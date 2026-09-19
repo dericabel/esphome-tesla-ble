@@ -136,10 +136,31 @@ void BleAdapterImpl::clear_queues() {
     in_flight_ = false;
     congested_ = false;
     radio_arbiter().release(this);
+    reset_rx_frame_();
 }
 
-void BleAdapterImpl::on_rx() {
-    radio_arbiter().on_rx(this, millis());
+void BleAdapterImpl::on_rx(const uint8_t *data, size_t len) {
+    const uint32_t now = millis();
+    // A partial frame that went stale was lost; start over with this chunk
+    if (rx_frame_received_ > 0 && now - rx_last_ms_ >= RadioArbiter::RX_QUIET_MS) {
+        reset_rx_frame_();
+    }
+    rx_last_ms_ = now;
+    rx_frame_received_ += len;
+
+    for (size_t i = 0; i < len && rx_header_len_ < 2; ++i) {
+        rx_header_[rx_header_len_++] = data[i];
+        if (rx_header_len_ == 2) {
+            rx_frame_expected_ = ((size_t(rx_header_[0]) << 8) | rx_header_[1]) + 2;
+        }
+    }
+
+    if (rx_frame_expected_ > 0 && rx_frame_received_ >= rx_frame_expected_) {
+        reset_rx_frame_();
+        radio_arbiter().on_rx_complete(this, now);
+    } else {
+        radio_arbiter().on_rx(this, now);
+    }
 }
 
 // --- StorageAdapterImpl ---

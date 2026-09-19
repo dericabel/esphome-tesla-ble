@@ -12,8 +12,9 @@ namespace tesla_ble_vehicle {
 // out with "Max retries exceeded" and "Command step timeout". So only one
 // vehicle may have an exchange in flight at a time.
 //
-// A participant holds the radio from its first TX chunk until its response has
-// arrived and gone quiet (RX_QUIET_MS after the last notification), or until
+// A participant holds the radio from its first TX chunk until a complete
+// response frame has arrived (the adapter parses the 2-byte length prefix), or,
+// as a fallback, until notifications go quiet for RX_QUIET_MS, or until
 // NO_RESPONSE_MS pass without any response. If another participant is waiting,
 // the holder yields at the next exchange boundary instead of chaining its next
 // command, so a multi-command poll can't starve the other car.
@@ -24,8 +25,10 @@ namespace tesla_ble_vehicle {
 // correct across the ~49 day millis() wraparound.
 class RadioArbiter {
  public:
-  // Response considered complete after this long without another notification
-  static constexpr uint32_t RX_QUIET_MS = 60;
+  // Fallback when no complete frame was seen: response considered over after
+  // this long without another notification. Notifications arrive about one per
+  // connection event and the car can skip events, so keep this well above that.
+  static constexpr uint32_t RX_QUIET_MS = 400;
   // Give up waiting for a response (the vehicle library retries on its own)
   static constexpr uint32_t NO_RESPONSE_MS = 1000;
   // Holder still transmitting but making no progress (e.g. link congested)
@@ -88,6 +91,15 @@ class RadioArbiter {
     }
   }
 
+  // A complete response frame arrived for `who`: its exchange is over.
+  void on_rx_complete(const void *who, uint32_t now_ms) {
+    if (owner_ == who) {
+      got_rx_ = true;
+      rx_complete_ = true;
+      last_activity_ms_ = now_ms;
+    }
+  }
+
   // `who` went away (disconnect / queue teardown): free the radio.
   void release(const void *who) {
     if (owner_ == who) owner_ = nullptr;
@@ -100,13 +112,15 @@ class RadioArbiter {
   void begin_exchange_(uint32_t now_ms) {
     tx_pending_ = true;
     got_rx_ = false;
+    rx_complete_ = false;
     last_activity_ms_ = now_ms;
   }
 
   void expire_(uint32_t now_ms) {
     if (owner_ == nullptr) return;
     const uint32_t idle = now_ms - last_activity_ms_;
-    const bool done = !tx_pending_ && ((got_rx_ && idle >= RX_QUIET_MS) || (!got_rx_ && idle >= NO_RESPONSE_MS));
+    const bool done = !tx_pending_ && (rx_complete_ || (got_rx_ && idle >= RX_QUIET_MS) ||
+                                       (!got_rx_ && idle >= NO_RESPONSE_MS));
     const bool stalled = tx_pending_ && idle >= STALLED_TX_MS;
     if (done || stalled) owner_ = nullptr;
   }
@@ -133,6 +147,7 @@ class RadioArbiter {
   uint32_t last_activity_ms_{0};
   bool tx_pending_{false};
   bool got_rx_{false};
+  bool rx_complete_{false};
 };
 
 }  // namespace tesla_ble_vehicle

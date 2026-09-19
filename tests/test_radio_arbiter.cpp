@@ -10,6 +10,7 @@
 //  - a free radio is granted; a second participant waits while it is held
 //  - the holder keeps the radio for its whole message and until its response
 //    goes quiet; then the waiter gets it
+//  - a complete response frame releases the radio without waiting
 //  - no response at all releases the radio after NO_RESPONSE_MS
 //  - with nobody waiting the holder may chain commands back to back
 //  - with someone waiting the holder yields at the next exchange boundary
@@ -59,6 +60,16 @@ static void test_holder_keeps_radio_until_response_goes_quiet() {
   CHECK(!r.try_acquire(B, 1230 + RadioArbiter::RX_QUIET_MS - 1));
   CHECK(r.try_acquire(B, 1230 + RadioArbiter::RX_QUIET_MS));
   CHECK(r.owner() == B);
+}
+
+static void test_complete_frame_releases_immediately() {
+  RadioArbiter r;
+  CHECK(r.try_acquire(A, 1000));
+  r.on_tx_done(A, 1010);
+  r.on_rx(A, 1100);
+  CHECK(!r.try_acquire(B, 1101));  // partial response, gap shorter than fallback
+  r.on_rx_complete(A, 1150);
+  CHECK(r.try_acquire(B, 1150));   // no quiet window needed
 }
 
 static void test_no_response_releases_after_timeout() {
@@ -151,6 +162,7 @@ int main() {
   std::printf("RadioArbiter\n");
   test_free_radio_is_granted_and_other_waits();
   test_holder_keeps_radio_until_response_goes_quiet();
+  test_complete_frame_releases_immediately();
   test_no_response_releases_after_timeout();
   test_holder_chains_commands_when_nobody_waits();
   test_holder_yields_at_exchange_boundary_when_other_waits();

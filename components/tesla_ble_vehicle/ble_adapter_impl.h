@@ -45,8 +45,10 @@ public:
     void on_write_complete(esp_gatt_status_t status);
     void set_congested(bool congested) { congested_ = congested; }
 
-    // A notification (response chunk) arrived for this vehicle
-    void on_rx();
+    // A notification (response chunk) arrived for this vehicle. Tracks the
+    // 2-byte big-endian length prefix so the radio is released as soon as a
+    // whole response frame is in.
+    void on_rx(const uint8_t *data, size_t len);
 
     // Shared by every vehicle on this board: only one may have a
     // request/response exchange in flight at a time (see radio_arbiter.h)
@@ -59,6 +61,18 @@ private:
     bool in_flight_{false};
     uint32_t in_flight_since_ms_{0};
     bool congested_{false};
+
+    // RX frame tracking for the radio arbiter
+    uint8_t rx_header_[2]{};
+    size_t rx_header_len_{0};
+    size_t rx_frame_expected_{0};
+    size_t rx_frame_received_{0};
+    uint32_t rx_last_ms_{0};
+    void reset_rx_frame_() {
+        rx_header_len_ = 0;
+        rx_frame_expected_ = 0;
+        rx_frame_received_ = 0;
+    }
 
     // No WRITE_CHAR_EVT for this long: assume the chunk was lost and resend it
     static const uint32_t IN_FLIGHT_TIMEOUT_MS = 1000;
