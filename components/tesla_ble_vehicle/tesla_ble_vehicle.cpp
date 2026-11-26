@@ -1064,7 +1064,13 @@ void TeslaBLEVehicle::handle_connection_established() {
     vehicle_->set_connected(true);
     ESP_LOGI(TAG, "Connection established - triggering initial polls");
     vehicle_->vcsec_poll();
-    vehicle_->infotainment_poll(TeslaBLE::WakePolicy::WAKE_IF_NEEDED);
+    // Never wake the car just because the link came back. A weak link drops
+    // and reconnects every hour or two, and with WAKE_IF_NEEDED each reconnect
+    // sent a wake to a sleeping car (the library forgets the sleep state on
+    // disconnect). The VCSEC poll above is queued first, so by the time this
+    // runs the sleep state is known: an asleep car is skipped, an awake car is
+    // polled as usual.
+    vehicle_->infotainment_poll(TeslaBLE::WakePolicy::NO_WAKE_SKIP);
     last_vcsec_poll_ = millis();
     poll_policy_.on_poll(millis());
     poll_policy_.reset();

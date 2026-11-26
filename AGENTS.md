@@ -39,6 +39,8 @@ Error handling: Check pointers before use. Return bool for success/failure helpe
 # Key Conventions
 - VCSEC is always safe to poll (low-power controller, doesn't wake vehicle)
 - Sleep state is detected via VCSEC; infotainment uses NO_WAKE_SKIP when asleep
+- A (re)connect must not wake the car: the initial infotainment poll after connecting uses
+  NO_WAKE_SKIP (the VCSEC poll queued before it establishes the sleep state)
 - Polling decision logic (idle/awake/charging/sentry cadence + wake policy) lives in
   components/tesla_ble_vehicle/polling_policy.h (dependency-free, unit-testable); tesla_ble_vehicle.cpp wires it to ESPHome
 - Raw state -> text/flag conversions (sleep/lock/presence/charging/shift/charge-limit) live in
