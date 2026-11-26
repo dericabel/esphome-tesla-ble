@@ -28,15 +28,17 @@ bool BleAdapterImpl::write(const std::vector<uint8_t>& data) {
     if (!parent_->is_connected()) return false;
     
     ESP_LOGV(ADAPTER_TAG, "BLE TX: %s", TeslaBLE::format_hex(data.data(), data.size()).c_str());
-    
-    // Fragment message
-    for (size_t i = 0; i < data.size(); i += BLOCK_LENGTH) {
-        size_t chunk_len = std::min(BLOCK_LENGTH, data.size() - i);
-        std::vector<uint8_t> chunk(data.begin() + i, data.begin() + i + chunk_len);
-        
-        write_queue_.emplace(chunk, ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
+
+    // The library only writes again once its previous message was answered or
+    // abandoned, so a queued message that has not started is obsolete. Sending
+    // it late would only earn an ERROR_TIME_EXPIRED and a session reset.
+    const size_t superseded = tx_queue_.push_message(data, BLOCK_LENGTH);
+    if (superseded > 0) {
+        ESP_LOGI(ADAPTER_TAG, "Dropped %u superseded unsent message(s)", (unsigned) superseded);
+        // Failure history belonged to the dropped head chunk, not the new one
+        if (!tx_queue_.head_started()) write_retry_policy_.reset();
     }
-    
+
     return true;
 }
 
@@ -47,7 +49,7 @@ RadioArbiter &BleAdapterImpl::radio_arbiter() {
 }
 
 void BleAdapterImpl::process_write_queue() {
-    if (write_queue_.empty()) {
+    if (tx_queue_.empty()) {
         // Whole message sent: hold the radio only until the response arrives
         radio_arbiter().on_tx_done(this, millis());
         return;
@@ -69,18 +71,20 @@ void BleAdapterImpl::process_write_queue() {
     switch (write_retry_policy_.next_action(millis())) {
         case WriteAttemptDecision::WAIT:
             return;
-        case WriteAttemptDecision::DROP:
-            ESP_LOGE(ADAPTER_TAG, "Dropping TX chunk after %u consecutive failures (%u bytes)",
-                     (unsigned) WriteRetryPolicy::MAX_CONSECUTIVE_FAILURES,
-                     (unsigned) write_queue_.front().data.size());
-            write_queue_.pop();
+        case WriteAttemptDecision::DROP: {
+            // The frame is broken either way; sending its tail would only be
+            // misread as the start of the next one
+            const size_t dropped = tx_queue_.drop_head_message();
+            ESP_LOGE(ADAPTER_TAG, "Dropping rest of TX message after %u consecutive failures (%u chunks)",
+                     (unsigned) WriteRetryPolicy::MAX_CONSECUTIVE_FAILURES, (unsigned) dropped);
             write_retry_policy_.on_drop();
             return;
+        }
         case WriteAttemptDecision::ATTEMPT:
             break;
     }
 
-    BLETXChunk& chunk = write_queue_.front();
+    std::vector<uint8_t>& chunk = tx_queue_.front();
 
     auto* client = parent_->parent();
     int gattc_if = client->get_gattc_if();
@@ -97,14 +101,16 @@ void BleAdapterImpl::process_write_queue() {
 
     esp_err_t err = esp_ble_gattc_write_char(
         gattc_if, conn_id, handle,
-        chunk.data.size(), chunk.data.data(),
-        chunk.write_type, chunk.auth_req
+        chunk.size(), chunk.data(),
+        ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE
     );
 
     if (err == ESP_OK) {
-        // Keep the chunk queued until WRITE_CHAR_EVT confirms it went out
+        // Keep the chunk queued until WRITE_CHAR_EVT confirms it went out. Its
+        // message is now on the air: it must be finished, never superseded.
         in_flight_ = true;
         in_flight_since_ms_ = millis();
+        tx_queue_.mark_head_started();
     } else {
         write_retry_policy_.on_failure(millis());
         ESP_LOGW(ADAPTER_TAG, "BLE write failed: %s", esp_err_to_name(err));
@@ -117,9 +123,9 @@ void BleAdapterImpl::on_write_complete(esp_gatt_status_t status) {
 
     if (status == ESP_GATT_OK) {
         write_retry_policy_.on_success(millis());
-        if (!write_queue_.empty()) write_queue_.pop();
+        tx_queue_.pop_front();
         radio_arbiter().on_tx(this, millis());
-        if (write_queue_.empty()) radio_arbiter().on_tx_done(this, millis());
+        if (tx_queue_.empty()) radio_arbiter().on_tx_done(this, millis());
         return;
     }
 
@@ -130,8 +136,7 @@ void BleAdapterImpl::on_write_complete(esp_gatt_status_t status) {
 }
 
 void BleAdapterImpl::clear_queues() {
-    std::queue<BLETXChunk> empty;
-    write_queue_.swap(empty);
+    tx_queue_.clear();
     write_retry_policy_.reset();
     in_flight_ = false;
     congested_ = false;

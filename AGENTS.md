@@ -43,6 +43,9 @@ Error handling: Check pointers before use. Return bool for success/failure helpe
   components/tesla_ble_vehicle/polling_policy.h (dependency-free, unit-testable); tesla_ble_vehicle.cpp wires it to ESPHome
 - Raw state -> text/flag conversions (sleep/lock/presence/charging/shift/charge-limit) live in
   components/tesla_ble_vehicle/state_text.h (dependency-free, values static_asserted against the tesla-ble protobuf headers in vehicle_state_manager.cpp)
+- Outgoing BLE messages are queued per vehicle in components/tesla_ble_vehicle/tx_queue.h
+  (dependency-free, unit-testable): a new message drops queued ones that have not started, because
+  tesla-ble re-signs and resends after 1 s and a late stale copy gets ERROR_TIME_EXPIRED (5 s expiry)
 - Sensors defined in __init__.py SENSORS/BINARY_SENSORS/TEXT_SENSORS lists
 - Sensor values published in vehicle_state_manager.cpp update methods
 - Commands use TeslaBLEVehicle::send_command() with Command tracking
